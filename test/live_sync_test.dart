@@ -237,32 +237,21 @@ void main() {
   });
   for (final background in [true, false]) {
     test(
-      'pending read query does not stamp after ${background ? 'backgrounding' : 'closing the chat'}',
+      'read receipts are not stamped after ${background ? 'backgrounding' : 'closing the chat'}',
       () async {
         db.publish.complete();
         await cloud.start('alice', 'alice-uid');
         cloud.setOpenChat('bob');
         final path = 'chats/${pairId('alice', 'bob')}/messages';
-        final pending = db.reads['$path/to']!.single;
         if (background) {
           await cloud.goAway();
         } else {
           cloud.setOpenChat(null);
         }
-        pending.complete(
-          LiveSnapshot(
-            [
-              {
-                'from': 'bob',
-                'to': 'alice',
-                'deliveredAt': Timestamp.fromDate(DateTime(2026)),
-              },
-            ],
-            db: db,
-            path: path,
-          ),
-        );
+        await cloud.markRead('bob');
         await Future<void>.delayed(Duration.zero);
+        // Opening a chat no longer re-reads its whole history from the server.
+        expect(db.reads['$path/to'], isNull);
         expect(
           db.updates.where((write) => write.path.contains('/messages/')),
           isEmpty,
