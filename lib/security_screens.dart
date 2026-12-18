@@ -221,9 +221,35 @@ class PinLockScreen extends StatefulWidget {
 }
 
 class _PinLockScreenState extends State<PinLockScreen> {
-  int _misses = 0;
   int _cooldown = 0;
   Timer? _timer;
+
+  @override
+  void initState() {
+    super.initState();
+    // A lock from before the app was closed still applies.
+    final until = widget.social.pinLockedUntil;
+    if (until != null && DateTime.now().isBefore(until)) {
+      _startCooldown(
+        until.difference(DateTime.now()).inSeconds + 1,
+        initial: true,
+      );
+    }
+  }
+
+  void _startCooldown(int seconds, {bool initial = false}) {
+    if (initial) {
+      _cooldown = seconds;
+    } else {
+      setState(() => _cooldown = seconds);
+    }
+    _timer?.cancel();
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _cooldown--);
+      if (_cooldown <= 0) t.cancel();
+    });
+  }
 
   @override
   void dispose() {
@@ -232,29 +258,26 @@ class _PinLockScreenState extends State<PinLockScreen> {
   }
 
   Future<String?> _check(String pin) async {
+    if (_cooldown > 0) return 'Too many tries. Wait ${_cooldown}s.';
     if (widget.social.checkPin(pin)) {
+      widget.social.notePinOk();
       widget.onUnlocked();
       return null;
     }
     if (widget.social.checkDuressPin(pin)) {
+      widget.social.notePinOk();
       // Looks exactly like a normal unlock to whoever is watching.
       widget.onUnlocked();
       widget.onDuress?.call();
       return null;
     }
-    _misses++;
-    if (_misses >= 5) {
-      _misses = 0;
-      setState(() => _cooldown = 30);
-      _timer?.cancel();
-      _timer = Timer.periodic(const Duration(seconds: 1), (t) {
-        if (!mounted) return t.cancel();
-        setState(() => _cooldown--);
-        if (_cooldown <= 0) t.cancel();
-      });
+    final wait = widget.social.notePinMiss();
+    if (wait > Duration.zero) {
+      _startCooldown(wait.inSeconds);
       return 'Too many tries.';
     }
-    return 'Wrong PIN. ${5 - _misses} ${5 - _misses == 1 ? 'try' : 'tries'} left.';
+    final left = 5 - widget.social.pinMisses % 5;
+    return 'Wrong PIN. $left ${left == 1 ? 'try' : 'tries'} left.';
   }
 
   @override

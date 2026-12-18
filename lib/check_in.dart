@@ -22,8 +22,18 @@ class CheckInCard extends StatelessWidget {
     return '${d.inMinutes} min left';
   }
 
+  /// Redraws the "N min left" text; the controller only notifies on changes.
+  static final _tick = Stream<void>.periodic(
+    const Duration(seconds: 30),
+  ).asBroadcastStream();
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => StreamBuilder<void>(
+    stream: _tick,
+    builder: (context, _) => _card(context),
+  );
+
+  Widget _card(BuildContext context) => ListenableBuilder(
     listenable: social,
     builder: (context, _) {
       final theme = Theme.of(context);

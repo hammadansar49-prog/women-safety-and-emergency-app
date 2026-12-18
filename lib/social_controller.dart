@@ -302,6 +302,8 @@ class SocialController extends ChangeNotifier {
     _pinSalt = m['pinSalt'] as String?;
     _pinHash = m['pinHash'] as String?;
     _duressHash = m['duressHash'] as String?;
+    pinMisses = (m['pinMisses'] as num?)?.toInt() ?? 0;
+    pinLockedUntil = DateTime.tryParse(m['pinLockedUntil'] as String? ?? '');
     guideSeen = m['guideSeen'] == true;
     _photos.addAll(Map<String, String>.from(m['photos']));
     _friendships.addAll(List<String>.from(m['friends']));
@@ -403,6 +405,31 @@ class SocialController extends ChangeNotifier {
 
   bool checkPin(String pin) =>
       _pinHash != null && _pinDigest(_pinSalt!, pin) == _pinHash;
+
+  /// Wrong PIN tries, kept across restarts so closing the app does not
+  /// reset the count. Every 5 misses lock it for 30 s, then 60 s, 120 s...
+  int pinMisses = 0;
+  DateTime? pinLockedUntil;
+
+  /// Records a wrong PIN; returns how long entry is now locked (or zero).
+  Duration notePinMiss() {
+    pinMisses++;
+    var wait = Duration.zero;
+    if (pinMisses % 5 == 0) {
+      final rounds = (pinMisses ~/ 5) - 1;
+      wait = Duration(seconds: 30 << (rounds > 6 ? 6 : rounds));
+      pinLockedUntil = DateTime.now().add(wait);
+    }
+    notifyListeners();
+    return wait;
+  }
+
+  void notePinOk() {
+    if (pinMisses == 0 && pinLockedUntil == null) return;
+    pinMisses = 0;
+    pinLockedUntil = null;
+    notifyListeners();
+  }
 
   void markGuideSeen() {
     guideSeen = true;
@@ -559,6 +586,8 @@ class SocialController extends ChangeNotifier {
       'pinSalt': _pinSalt,
       'pinHash': _pinHash,
       'duressHash': _duressHash,
+      'pinMisses': pinMisses,
+      'pinLockedUntil': pinLockedUntil?.toUtc().toIso8601String(),
       'guideSeen': guideSeen,
       'photos': _photos,
       'profiles': [
@@ -643,11 +672,15 @@ class SocialController extends ChangeNotifier {
     notifyListeners();
   }
 
-  /// One line for the SOS alert; empty when nothing was entered.
-  String get medicalSummary => [
-    if (bloodGroup != null) 'Blood group $bloodGroup',
-    if (medicalNotes.isNotEmpty) medicalNotes,
-  ].join('. ');
+  /// One line for the SOS alert; empty when nothing was entered. Capped at
+  /// the 400 characters the rules allow, so it can never block an SOS.
+  String get medicalSummary {
+    final s = [
+      if (bloodGroup != null) 'Blood group $bloodGroup',
+      if (medicalNotes.isNotEmpty) medicalNotes,
+    ].join('. ');
+    return s.length <= 400 ? s : s.substring(0, 400);
+  }
 
   /// Medical info that arrived with an SOS this account received.
   final Map<String, String> alertMedical = {};
