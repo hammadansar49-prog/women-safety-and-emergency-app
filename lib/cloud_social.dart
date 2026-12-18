@@ -206,6 +206,9 @@ class CloudSocial {
     return _presence.publish(
       online: online,
       openWith: online ? _openWith : null,
+      openWithUid: online && _openWith != null
+          ? _peers[_openWith!]?.uid
+          : null,
       typing: online && _typing,
     );
   }

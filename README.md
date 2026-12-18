@@ -60,3 +60,20 @@ firebase deploy --only firestore,database,storage,functions
 ```
 
 Rules tests: `cd backend-tests && npm install && npm test` (requires the Firebase emulators).
+
+## Deploying the security fixes
+
+```bash
+firebase deploy --only firestore,database,functions
+```
+
+- Username sign-in now goes through the `loginWithUsername` function, so the
+  functions' service account needs the **Service Account Token Creator** role
+  (IAM) to mint sign-in tokens.
+- Older `usernames/*` docs still contain an email. Strip them once with
+  `node functions/scripts/strip-username-emails.js` (admin credentials), or
+  let each be stripped on its owner's next username sign-in.
+- TURN relay (calls / live camera on mobile data): set `TURN_URLS` in
+  `functions/.env` and `firebase functions:secrets:set TURN_SECRET`. With
+  no relay configured the app keeps working on STUN only.
+- Play Store permission declarations: see `docs/PLAY_POLICY.md`.

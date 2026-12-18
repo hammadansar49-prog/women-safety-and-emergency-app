@@ -29,9 +29,12 @@ abstract class PresenceChannel {
   /// offline by itself if this device disappears without saying goodbye.
   Future<void> start(String uid);
 
+  /// [openWith] is the peer's username, [openWithUid] their account id.
+  /// "Which chat is open" and "typing" are told to that one peer only.
   Future<void> publish({
     required bool online,
     String? openWith,
+    String? openWithUid,
     required bool typing,
   });
 
@@ -62,12 +65,21 @@ class RtdbPresence implements PresenceChannel {
   bool _online = false;
   bool _typing = false;
   String? _openWith;
+  String? _openWithUid;
+  String? _uid;
+
+  /// What the peer whose chat is open may see: `reading/{me}/{peer}`.
+  /// Readable by that peer alone, so nobody else learns who talks to whom.
+  DatabaseReference? _reading;
+  final _readingWatchers = <String, StreamSubscription<DatabaseEvent>>{};
+  final _last = <String, (PresenceState, Map?)>{};
 
   @override
   Future<void> start(String uid) async {
     await stop();
     final mine = _db.ref('presence/$uid');
     _mine = mine;
+    _uid = uid;
     _online = true;
     // Re-arm on every reconnection: an onDisconnect registration belongs to
     // one socket, so it is spent once it fires and must be set up again.
@@ -79,6 +91,7 @@ class RtdbPresence implements PresenceChannel {
           'at': ServerValue.timestamp,
         });
         await mine.set(_payload());
+        await _syncReading();
       } catch (_) {
         // Presence is a nicety; it must never interrupt anything.
       }
@@ -88,23 +101,47 @@ class RtdbPresence implements PresenceChannel {
   Map<String, Object?> _payload() => {
     'online': _online,
     'at': ServerValue.timestamp,
-    'typing': _online && _typing,
-    if (_online && _openWith != null) 'openWith': _openWith,
   };
+
+  /// Moves the private "reading/typing" record to the chat now open.
+  Future<void> _syncReading() async {
+    final uid = _uid;
+    final peer = _online ? _openWithUid : null;
+    final want = (uid == null || peer == null || peer.isEmpty)
+        ? null
+        : _db.ref('reading/$uid/$peer');
+    final had = _reading;
+    if (had != null && (want == null || had.path != want.path)) {
+      _reading = null;
+      try {
+        await had.onDisconnect().cancel();
+        await had.remove();
+      } catch (_) {}
+    }
+    if (want == null) return;
+    _reading = want;
+    try {
+      await want.onDisconnect().remove();
+      await want.set({'with': _openWith ?? '', 'typing': _typing});
+    } catch (_) {}
+  }
 
   @override
   Future<void> publish({
     required bool online,
     String? openWith,
+    String? openWithUid,
     required bool typing,
   }) async {
     _online = online;
     _openWith = openWith;
+    _openWithUid = openWithUid;
     _typing = typing;
     final mine = _mine;
     if (mine == null) return;
     try {
       await mine.set(_payload());
+      await _syncReading();
     } catch (_) {
       // See start(): a presence write is never worth surfacing.
     }
@@ -113,21 +150,55 @@ class RtdbPresence implements PresenceChannel {
   @override
   void watch(String uid, void Function(PresenceState) onState) {
     if (_watchers.containsKey(uid)) return;
+    void emit() {
+      final (base, reading) =
+          _last[uid] ?? (const PresenceState(online: false), null);
+      onState(merge(base, reading));
+    }
+
     try {
       _watchers[uid] = _db
           .ref('presence/$uid')
           .onValue
           .listen(
-            (event) => onState(readSnapshot(event.snapshot.value)),
+            (event) {
+              _last[uid] = (readSnapshot(event.snapshot.value), _last[uid]?.$2);
+              emit();
+            },
             // A store that cannot be read shows nothing at all. Saying
             // "last seen 3 hours ago" when that is merely the last thing
             // this device managed to read would be worse than silence.
             onError: (Object _) =>
                 onState(const PresenceState(online: false)),
           );
+      final me = _uid;
+      if (me != null) {
+        _readingWatchers[uid] = _db
+            .ref('reading/$uid/$me')
+            .onValue
+            .listen((event) {
+              final v = event.snapshot.value;
+              _last[uid] = (
+                _last[uid]?.$1 ?? const PresenceState(online: false),
+                v is Map ? v : null,
+              );
+              emit();
+            }, onError: (Object _) {});
+      }
     } catch (_) {
       onState(const PresenceState(online: false));
     }
+  }
+
+  /// Exposed for tests: adds the private reading record to public presence.
+  static PresenceState merge(PresenceState base, Map? reading) {
+    if (!base.online || reading == null) return base;
+    return PresenceState(
+      online: true,
+      lastSeen: base.lastSeen,
+      openWith: reading['with'] as String?,
+      typing: reading['typing'] == true,
+    );
   }
 
   /// Exposed for tests: turns one stored record into presence.
@@ -147,6 +218,8 @@ class RtdbPresence implements PresenceChannel {
   @override
   void unwatch(String uid) {
     unawaited(_watchers.remove(uid)?.cancel());
+    unawaited(_readingWatchers.remove(uid)?.cancel());
+    _last.remove(uid);
   }
 
   @override
@@ -155,8 +228,19 @@ class RtdbPresence implements PresenceChannel {
     _mine = null;
     final connection = _connection;
     _connection = null;
-    final watchers = _watchers.values.toList();
+    final watchers = [..._watchers.values, ..._readingWatchers.values];
     _watchers.clear();
+    _readingWatchers.clear();
+    _last.clear();
+    final reading = _reading;
+    _reading = null;
+    _uid = null;
+    if (reading != null) {
+      try {
+        await reading.onDisconnect().cancel();
+        await reading.remove();
+      } catch (_) {}
+    }
     await connection?.cancel();
     for (final w in watchers) {
       await w.cancel();

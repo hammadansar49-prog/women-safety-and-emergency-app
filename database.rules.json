@@ -10,20 +10,33 @@
     "presence": {
       // Keyed by account uid, because a Realtime Database rule cannot look up
       // the username that owns a record. Only the account itself writes its
-      // own, and only a signed-in account can read one. Nothing private lives
-      // here: no message text and no location, only online, last seen, and
-      // which conversation is open.
+      // own, and only a signed-in account can read one. Only online and last
+      // seen live here; which chat is open (and typing) is in reading/ below,
+      // readable by that one peer, so strangers cannot map who talks to whom.
       "$uid": {
         ".read": "auth != null",
         ".write": "auth != null && auth.uid == $uid",
         ".validate": "newData.hasChildren(['online', 'at'])",
         "online": { ".validate": "newData.isBoolean()" },
         "at": { ".validate": "newData.isNumber()" },
-        "typing": { ".validate": "newData.isBoolean()" },
-        "openWith": {
-          ".validate": "newData.isString() && newData.val().length <= 20"
-        },
         "$other": { ".validate": false }
+      }
+    },
+
+    "reading": {
+      // reading/{me}/{peerUid}: "me has your chat open (and is typing)".
+      // Written by me, readable only by that peer.
+      "$uid": {
+        "$peer": {
+          ".read": "auth != null && auth.uid == $peer",
+          ".write": "auth != null && auth.uid == $uid",
+          ".validate": "newData.hasChildren(['with', 'typing'])",
+          "with": {
+            ".validate": "newData.isString() && newData.val().length <= 20"
+          },
+          "typing": { ".validate": "newData.isBoolean()" },
+          "$other": { ".validate": false }
+        }
       }
     }
   }

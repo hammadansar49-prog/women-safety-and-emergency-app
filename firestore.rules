@@ -4,13 +4,16 @@ service cloud.firestore {
     // Username -> account lookup, used to sign in by username. A single
     // document can be read by name but the collection cannot be listed, and
     // documents can only ever be created: a taken name is never released.
+    // Public "is this name taken" lookup. Holds only the uid (already public
+    // in profiles); the email is never stored here, so it cannot leak.
+    // Username sign-in goes through the loginWithUsername function instead.
     match /usernames/{name} {
       allow get: if true;
       allow list: if false;
       allow create: if request.auth != null
         && name.matches('^[a-z0-9_]{3,20}$')
         && request.resource.data.uid == request.auth.uid
-        && request.resource.data.keys().hasOnly(['uid', 'email', 'createdAt']);
+        && request.resource.data.keys().hasOnly(['uid', 'createdAt']);
       allow update, delete: if false;
     }
 

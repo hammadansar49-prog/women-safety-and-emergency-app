@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:crypto/crypto.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:google_sign_in/google_sign_in.dart';
@@ -131,7 +132,6 @@ class FirebaseAuthService implements AuthService {
         }
         tx.set(_name(username), {
           'uid': user.uid,
-          'email': user.email,
           'createdAt': FieldValue.serverTimestamp(),
         });
         tx.set(_db.collection('users').doc(user.uid), {'username': username});
@@ -263,15 +263,27 @@ class FirebaseAuthService implements AuthService {
         await _ensureProfile(cred.user!.uid, found);
         return found;
       }
-      final doc = await _name(name).get();
-      final email = doc.data()?['email'] as String?;
-      // A never-registered username has no document: same message as a bad
-      // password.
-      if (email == null) throw const AuthFailure(wrongCredentials);
-      final cred = await _auth.signInWithEmailAndPassword(
-        email: email,
-        password: password,
-      );
+      // The email behind a username is private, so the server checks the
+      // password and hands back a sign-in token (rate limited per name).
+      final String token;
+      try {
+        final res = await FirebaseFunctions.instance
+            .httpsCallable('loginWithUsername')
+            .call<Map<String, dynamic>>({
+              'username': name,
+              'password': password,
+            });
+        token = res.data['token'] as String;
+      } on FirebaseFunctionsException catch (e) {
+        throw AuthFailure(switch (e.code) {
+          'resource-exhausted' =>
+            'Too many attempts. Wait 15 minutes or sign in with your email.',
+          'unavailable' ||
+          'deadline-exceeded' => 'No connection. Check your internet.',
+          _ => wrongCredentials,
+        });
+      }
+      final cred = await _auth.signInWithCustomToken(token);
       await _ensureProfile(cred.user!.uid, name);
       return name;
     } on FirebaseAuthException catch (e) {

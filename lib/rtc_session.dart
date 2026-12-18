@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_webrtc/flutter_webrtc.dart';
 
@@ -12,6 +13,43 @@ const iceServers = <Map<String, dynamic>>[
   {'urls': 'stun:stun.l.google.com:19302'},
   {'urls': 'stun:stun1.l.google.com:19302'},
 ];
+
+List<Map<String, dynamic>>? _turnCache;
+DateTime? _turnUntil;
+
+/// STUN plus, when the backend has a TURN relay configured, short-lived
+/// relay credentials from the `turnCredentials` function (never bundled in
+/// the app). Without a relay, or offline, this is plain STUN.
+Future<List<Map<String, dynamic>>> resolveIceServers() async {
+  final until = _turnUntil;
+  if (_turnCache != null && until != null && DateTime.now().isBefore(until)) {
+    return _turnCache!;
+  }
+  try {
+    final res = await FirebaseFunctions.instance
+        .httpsCallable(
+          'turnCredentials',
+          options: HttpsCallableOptions(timeout: const Duration(seconds: 4)),
+        )
+        .call<Map<String, dynamic>>();
+    final urls = (res.data['urls'] as List?)?.cast<String>() ?? const [];
+    if (urls.isEmpty) return iceServers;
+    final ttl = (res.data['ttl'] as num?)?.toInt() ?? 3600;
+    _turnCache = [
+      ...iceServers,
+      {
+        'urls': urls,
+        'username': res.data['username'],
+        'credential': res.data['credential'],
+      },
+    ];
+    // Refresh well before the credentials expire.
+    _turnUntil = DateTime.now().add(Duration(seconds: ttl ~/ 2));
+    return _turnCache!;
+  } catch (_) {
+    return iceServers;
+  }
+}
 
 enum RtcState { connecting, connected, ended }
 
@@ -102,7 +140,7 @@ class RtcSession extends ChangeNotifier {
 
   Future<void> _createPc() async {
     final pc = await createPeerConnection({
-      'iceServers': iceServers,
+      'iceServers': await resolveIceServers(),
       'sdpSemantics': 'unified-plan',
     });
     if (_disposed) {

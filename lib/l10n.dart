@@ -62,6 +62,11 @@ const _ur = <String, String>{
   'ended the SOS': 'نے SOS ختم کر دیا',
   'This alert is no longer available.': 'یہ الرٹ اب دستیاب نہیں۔',
   'Last known location': 'آخری معلوم جگہ',
+  'Connection lost': 'رابطہ ٹوٹ گیا',
+  'last update': 'آخری اپڈیٹ',
+  'Call them or the police now.': 'ابھی انہیں یا پولیس کو کال کریں۔',
+  'Too many attempts. Wait 15 minutes or sign in with your email.':
+      'بہت زیادہ کوششیں۔ 15 منٹ انتظار کریں یا ای میل سے لاگ ان کریں۔',
   'Ended here': 'یہاں ختم ہوا',
   'Location unavailable. Waiting for a connection.':
       'جگہ دستیاب نہیں۔ کنکشن کا انتظار ہے۔',

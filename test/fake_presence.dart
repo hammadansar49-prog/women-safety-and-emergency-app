@@ -20,6 +20,7 @@ class FakePresence implements PresenceChannel {
   Future<void> publish({
     required bool online,
     String? openWith,
+    String? openWithUid,
     required bool typing,
   }) async {
     published.add((online: online, openWith: openWith, typing: typing));

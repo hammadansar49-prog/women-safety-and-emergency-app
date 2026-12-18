@@ -1,6 +1,10 @@
 // SafeHer cloud functions. Deploying them needs the Blaze plan.
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
+const { onCall, HttpsError } = require('firebase-functions/v2/https');
+const { getAuth } = require('firebase-admin/auth');
+const { defineSecret, defineString } = require('firebase-functions/params');
+const crypto = require('crypto');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
@@ -196,4 +200,128 @@ exports.remindUnseenSos = onSchedule('every 1 minutes', async () => {
     }
     await doc.ref.update({ reminders: reminders + 1 });
   }));
+});
+
+// --- Lost signal ---------------------------------------------------------------
+// An SOS whose phone stops sending location for 10 minutes (dead battery,
+// no signal, phone taken) is never ended by the server: only the sender can
+// end it. Buddies are pushed once that contact was lost, and the flag clears
+// when the phone is heard from again.
+const LOST_AFTER_MS = 10 * 60 * 1000;
+
+exports.flagLostSosSignal = onSchedule('every 5 minutes', async () => {
+  const db = getFirestore();
+  const now = Date.now();
+  const active = await db.collection('sosAlerts')
+    .where('status', '==', 'active')
+    .where('createdAt', '>=', new Date(now - 24 * 60 * 60 * 1000))
+    .get();
+  await Promise.all(active.docs.map(async (doc) => {
+    const a = doc.data();
+    const loc = Date.parse(a.locAt || '');
+    const created = a.createdAt && a.createdAt.toMillis ? a.createdAt.toMillis() : now;
+    const heard = Number.isNaN(loc) ? created : Math.max(loc, created);
+    const lost = now - heard > LOST_AFTER_MS;
+    if (lost && !a.signalLost) {
+      await doc.ref.update({ signalLost: true, lostAt: FieldValue.serverTimestamp() });
+      try {
+        await pushToRecipient(
+          a,
+          `Lost contact with ${a.sender}`,
+          'Their phone stopped sending location during an SOS. Call them or the police.',
+        );
+      } catch (e) {
+        console.error('lost-signal push failed', a.eventId, e.code || e);
+      }
+    } else if (!lost && a.signalLost) {
+      await doc.ref.update({ signalLost: false });
+    }
+  }));
+});
+
+// --- Username sign-in ------------------------------------------------------
+// The email behind a username is private (the public usernames/{name} doc
+// holds only the uid). The server looks the email up, checks the password
+// with Firebase Auth's own REST endpoint, and returns a custom token.
+// Failures are counted per username: 5 within 15 minutes locks that name
+// for 15 minutes, so the endpoint cannot be used to brute-force a password.
+// The web API key is public by design (it ships inside the app).
+const WEB_API_KEY = 'AIzaSyACvXO8RLwlLRQznArRRap2rZHpDoL87CE';
+const MAX_FAILS = 5;
+const LOCK_MS = 15 * 60 * 1000;
+
+exports.loginWithUsername = onCall({ enforceAppCheck: false }, async (req) => {
+  const username = String(req.data?.username ?? '').trim().toLowerCase();
+  const password = String(req.data?.password ?? '');
+  const bad = new HttpsError('permission-denied', 'wrong credentials');
+  if (!/^[a-z0-9_]{3,20}$/.test(username) || !password || password.length > 4096) throw bad;
+
+  const db = getFirestore();
+  const failRef = db.doc(`loginFails/${username}`);
+  const now = Date.now();
+  const fails = (await failRef.get()).data();
+  if (fails && fails.count >= MAX_FAILS && now - fails.first < LOCK_MS) {
+    throw new HttpsError('resource-exhausted', 'locked');
+  }
+  const recordFail = () =>
+    db.runTransaction(async (tx) => {
+      const d = (await tx.get(failRef)).data();
+      const fresh = !d || now - d.first >= LOCK_MS;
+      tx.set(failRef, { first: fresh ? now : d.first, count: fresh ? 1 : d.count + 1 });
+    });
+
+  const nameDoc = (await db.doc(`usernames/${username}`).get()).data();
+  let email = null;
+  if (nameDoc?.uid) {
+    try {
+      email = (await getAuth().getUser(nameDoc.uid)).email ?? null;
+    } catch (_) {}
+  }
+  if (!email) {
+    await recordFail();
+    throw bad;
+  }
+  const res = await fetch(
+    `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${WEB_API_KEY}`,
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email, password, returnSecureToken: false }),
+    },
+  );
+  if (!res.ok) {
+    const code = (await res.json().catch(() => ({})))?.error?.message ?? '';
+    if (code.startsWith('TOO_MANY_ATTEMPTS')) throw new HttpsError('resource-exhausted', 'locked');
+    if (res.status >= 500) throw new HttpsError('unavailable', 'auth unavailable');
+    await recordFail();
+    throw bad;
+  }
+  await failRef.delete().catch(() => {});
+  // Old accounts stored the email in the public doc; strip it on first use.
+  if (nameDoc.email !== undefined) {
+    await db.doc(`usernames/${username}`).update({ email: FieldValue.delete() });
+  }
+  return { token: await getAuth().createCustomToken(nameDoc.uid) };
+});
+
+// --- TURN relay credentials ----------------------------------------------------
+// Calls and the SOS live camera need a TURN relay on mobile networks behind
+// carrier NAT. Works with any relay that uses the standard time-limited
+// "TURN REST" credentials (coturn's use-auth-secret / static-auth-secret):
+//   firebase functions:secrets:set TURN_SECRET      (the relay's shared secret)
+//   TURN_URLS in functions/.env, e.g. turn:turn.example.com:3478,turns:turn.example.com:5349
+// Until both are set this returns no relay and the app stays on STUN only.
+const TURN_SECRET = defineSecret('TURN_SECRET');
+const TURN_URLS = defineString('TURN_URLS', { default: '' });
+const TURN_TTL_S = 6 * 60 * 60;
+
+exports.turnCredentials = onCall({ secrets: [TURN_SECRET] }, (req) => {
+  if (!req.auth) throw new HttpsError('unauthenticated', 'sign in first');
+  const urls = TURN_URLS.value().split(',').map((u) => u.trim()).filter(Boolean);
+  let secret = '';
+  try { secret = TURN_SECRET.value(); } catch (_) {}
+  if (!urls.length || !secret) return { urls: [] };
+  const username = `${Math.floor(Date.now() / 1000) + TURN_TTL_S}:${req.auth.uid}`;
+  const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');
+  return { urls, username, credential, ttl: TURN_TTL_S };
 });

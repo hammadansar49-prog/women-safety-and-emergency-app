@@ -39,7 +39,9 @@ const approved = () =>
 
 test('usernames: claim own valid name once; no listing, no takeover', async () => {
   const a = env.authenticatedContext('u_new').firestore();
-  await assertSucceeds(setDoc(doc(a, 'usernames/newbie'), { uid: 'u_new', email: 'x@y.z', createdAt: 1 }));
+  await assertSucceeds(setDoc(doc(a, 'usernames/newbie'), { uid: 'u_new', createdAt: 1 }));
+  // The email must never be written into the public lookup doc.
+  await assertFails(setDoc(doc(a, 'usernames/newbie2'), { uid: 'u_new', email: 'x@y.z', createdAt: 1 }));
   await assertFails(setDoc(doc(a, 'usernames/Bad!'), { uid: 'u_new' }));
   await assertFails(setDoc(doc(db('eve'), 'usernames/spoof'), { uid: 'u_alice' }));
   await assertFails(updateDoc(doc(a, 'usernames/newbie'), { uid: 'u_eve' }));

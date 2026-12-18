@@ -29,6 +29,16 @@ void main() {
       expect(state.typing, isFalse);
     });
 
+    test('the private reading record is shown only while online', () {
+      final on = RtdbPresence.readSnapshot({'online': true, 'at': 1});
+      final m = RtdbPresence.merge(on, {'with': 'me', 'typing': true});
+      expect(m.openWith, 'me');
+      expect(m.typing, isTrue);
+      final off = RtdbPresence.readSnapshot({'online': false, 'at': 1});
+      expect(RtdbPresence.merge(off, {'with': 'me', 'typing': true}).typing,
+          isFalse);
+    });
+
     test('a missing or malformed record reads as plainly offline', () {
       for (final value in [null, 'nonsense', 42, <String, Object?>{}]) {
         final state = RtdbPresence.readSnapshot(value);

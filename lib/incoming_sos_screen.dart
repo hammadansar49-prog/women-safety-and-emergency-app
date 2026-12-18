@@ -121,6 +121,12 @@ class _IncomingSosScreenState extends State<IncomingSosScreen>
         );
       }
       final hasPoint = event.lastLat != null && event.lastLng != null;
+      // No location update for 10 minutes: the phone may be off, out of
+      // battery or out of signal. The SOS stays open; only the sender ends it.
+      final lastHeard = event.lastLocationAt ?? event.createdAt;
+      final signalLost =
+          active &&
+          DateTime.now().difference(lastHeard) > const Duration(minutes: 10);
       return Scaffold(
         backgroundColor: Colors.transparent,
         body: HeaderPage(
@@ -178,6 +184,30 @@ class _IncomingSosScreenState extends State<IncomingSosScreen>
             ],
           ),
           children: [
+            if (signalLost) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(18),
+                  color: AppColors.primary.withValues(alpha: 0.12),
+                  border: Border.all(color: AppColors.primary),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.signal_cellular_connected_no_internet_0_bar),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        '${tr('Connection lost')} · ${tr('last update')} ${_ago(lastHeard)}. '
+                        '${tr('Call them or the police now.')}',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(
