@@ -3,7 +3,6 @@ const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { getAuth } = require('firebase-admin/auth');
-const { defineSecret, defineString } = require('firebase-functions/params');
 const crypto = require('crypto');
 const { initializeApp } = require('firebase-admin/app');
 const { getFirestore, FieldValue } = require('firebase-admin/firestore');
@@ -306,20 +305,18 @@ exports.loginWithUsername = onCall({ enforceAppCheck: false }, async (req) => {
 
 // --- TURN relay credentials ----------------------------------------------------
 // Calls and the SOS live camera need a TURN relay on mobile networks behind
-// carrier NAT. Works with any relay that uses the standard time-limited
-// "TURN REST" credentials (coturn's use-auth-secret / static-auth-secret):
-//   firebase functions:secrets:set TURN_SECRET      (the relay's shared secret)
-//   TURN_URLS in functions/.env, e.g. turn:turn.example.com:3478,turns:turn.example.com:5349
-// Until both are set this returns no relay and the app stays on STUN only.
-const TURN_SECRET = defineSecret('TURN_SECRET');
-const TURN_URLS = defineString('TURN_URLS', { default: '' });
+// carrier NAT. Works with any relay that uses standard time-limited
+// "TURN REST" credentials (coturn use-auth-secret). Configure it by creating
+// the Firestore doc config/turn = { urls: ["turn:host:3478", ...], secret: "..." }
+// in the Firebase console. Clients can never read config/* (deny-all rule).
+// Without that doc the app simply stays on STUN; deploy needs nothing.
 const TURN_TTL_S = 6 * 60 * 60;
 
-exports.turnCredentials = onCall({ secrets: [TURN_SECRET] }, (req) => {
+exports.turnCredentials = onCall(async (req) => {
   if (!req.auth) throw new HttpsError('unauthenticated', 'sign in first');
-  const urls = TURN_URLS.value().split(',').map((u) => u.trim()).filter(Boolean);
-  let secret = '';
-  try { secret = TURN_SECRET.value(); } catch (_) {}
+  const cfg = (await getFirestore().doc('config/turn').get()).data() || {};
+  const urls = Array.isArray(cfg.urls) ? cfg.urls.filter((u) => typeof u === 'string') : [];
+  const secret = typeof cfg.secret === 'string' ? cfg.secret : '';
   if (!urls.length || !secret) return { urls: [] };
   const username = `${Math.floor(Date.now() / 1000) + TURN_TTL_S}:${req.auth.uid}`;
   const credential = crypto.createHmac('sha1', secret).update(username).digest('base64');

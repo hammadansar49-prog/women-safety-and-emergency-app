@@ -73,7 +73,8 @@ firebase deploy --only firestore,database,functions
 - Older `usernames/*` docs still contain an email. Strip them once with
   `node functions/scripts/strip-username-emails.js` (admin credentials), or
   let each be stripped on its owner's next username sign-in.
-- TURN relay (calls / live camera on mobile data): set `TURN_URLS` in
-  `functions/.env` and `firebase functions:secrets:set TURN_SECRET`. With
-  no relay configured the app keeps working on STUN only.
+- TURN relay (calls / live camera on mobile data): in the Firebase console
+  create the Firestore doc `config/turn` with `urls` (array, e.g.
+  `turn:your-host:3478`) and `secret` (the relay's shared secret). Without it
+  the app keeps working on STUN only, and deploy needs nothing extra.
 - Play Store permission declarations: see `docs/PLAY_POLICY.md`.
