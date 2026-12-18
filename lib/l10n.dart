@@ -98,4 +98,14 @@ const _ur = <String, String>{
   'Shake to SOS': 'ہلا کر SOS',
   'Block screenshots': 'اسکرین شاٹ بند کریں',
   'Emergency PIN': 'ایمرجنسی PIN',
+  'Power button SOS': 'پاور بٹن SOS',
+  'Press the power button 3 times quickly to send SOS, even with the phone locked.':
+      'فون لاک ہو تب بھی SOS بھیجنے کے لیے پاور بٹن جلدی سے 3 بار دبائیں۔',
+  'Ready': 'تیار',
+  'Allow': 'اجازت دیں',
+  'Open SafeHer instantly': 'SafeHer فوراً کھلے',
+  'Keep SOS ready': 'SOS ہمیشہ تیار رکھیں',
+  'SafeHer AI assistant': 'SafeHer AI مددگار',
+  'Smart help in an emergency.': 'ایمرجنسی میں سمجھدار مدد۔',
+  'Coming soon': 'جلد آ رہا ہے',
 };

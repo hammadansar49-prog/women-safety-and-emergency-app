@@ -26,7 +26,7 @@ import 'check_in.dart';
 import 'trip_card.dart';
 import 'medical_info.dart';
 import 'l10n.dart';
-import 'shake_detector.dart';
+import 'background_readiness.dart';
 import 'secure_window.dart';
 import 'ui/design.dart';
 import 'ui/sos_map_card.dart';
@@ -323,14 +323,6 @@ class _SafeHerShellState extends State<SafeHerShell>
   Timer? _backupTimer;
   Timer? _checkInTimer;
   final _tripTracker = LocationTracker();
-  late final ShakeDetector _shake = ShakeDetector(
-    onShake: () {
-      if (!mounted || !social.signedIn || !social.guideSeen) return;
-      if (emergency.status != EmergencyStatus.idle) return;
-      // Always with the countdown: a shake can be accidental.
-      _startSos();
-    },
-  );
   final _secureWindow = SecureWindow();
   ({String uid, String account, int revision})? _backupScheduled;
   CloudSocial? _cloud;
@@ -671,11 +663,14 @@ class _SafeHerShellState extends State<SafeHerShell>
     }
     shortcut = SosShortcut(
       selectedKey: social.shortcutKey,
-      onSos: () {
+      onSos: (source) {
         if (!mounted || !onboarded || !social.signedIn) return;
         if (emergency.status == EmergencyStatus.idle) {
-          _startSos(silent: social.silentSos);
-        } else if (social.currentUserId == sosOwner) {
+          // A shake can be accidental and the app icon is tapped on purpose,
+          // so both keep the countdown; button presses honour silent SOS.
+          final buttons = source == 'volume' || source == 'power';
+          _startSos(silent: buttons && social.silentSos);
+        } else if (source == 'volume' && social.currentUserId == sosOwner) {
           // Same gesture during an active/counting SOS is the hidden cancel.
           // Nothing about this is shown on screen; the onboarding guide teaches
           // the gesture instead.
@@ -995,10 +990,14 @@ class _SafeHerShellState extends State<SafeHerShell>
     } else if (_tripTracker.running) {
       _tripTracker.stop();
     }
-    if (social.signedIn && social.shakeSos) {
-      _shake.start();
-    } else {
-      _shake.stop();
+    // Power and shake live in the background service, so they keep working
+    // with SafeHer closed or the phone locked.
+    if (social.signedIn) {
+      shortcut.setTriggers(power: social.powerSos, shake: social.shakeSos);
+    } else if (shortcut.powerEnabled ||
+        shortcut.shakeEnabled ||
+        shortcut.enabled) {
+      shortcut.disarmAll();
     }
     _secureWindow.apply(social.blockScreenshots);
   }
@@ -1158,7 +1157,6 @@ class _SafeHerShellState extends State<SafeHerShell>
     _checkInTimer?.cancel();
     social.removeListener(_syncDeviceSettings);
     social.removeListener(_openRequestedSos);
-    _shake.stop();
     _tripTracker.stop();
     _usernameChecker.dispose();
     WidgetsBinding.instance.removeObserver(this);
@@ -1632,6 +1630,8 @@ class _SafeHerShellState extends State<SafeHerShell>
         CheckInCard(social: social),
         const SizedBox(height: 12),
         const HelplineList(),
+        const SizedBox(height: 12),
+        const AiComingSoonCard(),
       ],
     );
   }
@@ -2115,7 +2115,7 @@ class _SafeHerShellState extends State<SafeHerShell>
                     leading: const IconChip(Icons.vibration_rounded),
                     title: tr('Shake to SOS'),
                     detail:
-                        'Shake the phone hard three times while SafeHer is open to start the SOS countdown.',
+                        'Shake the phone hard three times, even with SafeHer closed or the screen locked, to start the SOS countdown.',
                     trailing: SoftSwitch(
                       value: social.shakeSos,
                       label: 'Shake to SOS',
@@ -2123,6 +2123,22 @@ class _SafeHerShellState extends State<SafeHerShell>
                     ),
                   ),
                 ),
+                ListenableBuilder(
+                  listenable: social,
+                  builder: (context, _) => RowCard(
+                    leading: const IconChip(Icons.power_settings_new_rounded),
+                    title: tr('Power button SOS'),
+                    detail: tr(
+                      'Press the power button 3 times quickly to send SOS, even with the phone locked.',
+                    ),
+                    trailing: SoftSwitch(
+                      value: social.powerSos,
+                      label: 'Power button SOS',
+                      onChanged: social.setPowerSos,
+                    ),
+                  ),
+                ),
+                BackgroundReadiness(shortcut: shortcut),
                 ListenableBuilder(
                   listenable: social,
                   builder: (context, _) => RowCard(

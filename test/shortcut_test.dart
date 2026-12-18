@@ -19,7 +19,7 @@ void main() {
     );
     var starts = 0;
     final shortcut = SosShortcut(
-      onSos: () => starts++,
+      onSos: (_) => starts++,
       selectedKey: 'volumeUp',
     );
     Future<void> press(String key) async {

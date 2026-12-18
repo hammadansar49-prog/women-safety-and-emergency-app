@@ -19,7 +19,9 @@ class SosShortcut extends ChangeNotifier {
       _drainPendingTrigger();
     }
   }
-  final VoidCallback onSos;
+  /// Called with where the trigger came from: 'volume', 'power', 'shake',
+  /// 'launcher' (the "SafeHer SOS" app entry) or 'inApp' (volume test path).
+  final void Function(String source) onSos;
   final _channel = const MethodChannel('safeher/shortcut');
   bool get supported =>
       !kIsWeb && defaultTargetPlatform == TargetPlatform.android;
@@ -42,7 +44,8 @@ class SosShortcut extends ChangeNotifier {
     // or the phone is locked. The app decides start-vs-cancel from SOS state,
     // so the hidden cancel gesture is never surfaced here.
     if (call.method == 'backgroundSos') {
-      if (enabled) onSos();
+      // The service is only armed for triggers the user switched on.
+      onSos(call.arguments is String ? call.arguments as String : 'volume');
       return;
     }
     if (call.method != 'doublePress' || call.arguments != selectedKey) return;
@@ -52,27 +55,84 @@ class SosShortcut extends ChangeNotifier {
       await _configure('off');
       if (!_disposed) notifyListeners();
     } else if (enabled) {
-      onSos();
+      onSos('volume');
     }
   }
 
   Future<void> _drainPendingTrigger() async {
     try {
-      final had = await _channel.invokeMethod<bool>('consumePendingTrigger');
-      if (had == true && !_disposed) onSos();
+      final had = await _channel.invokeMethod<Object?>('consumePendingTrigger');
+      if (had is String && !_disposed) onSos(had);
     } catch (_) {
       // Older builds without the method: ignore.
     }
   }
 
-  Future<void> _armBackground(bool on) async {
+  /// Power-button (3 presses) and shake triggers, kept by the background
+  /// service alongside the volume key.
+  bool powerEnabled = false;
+  bool shakeEnabled = false;
+
+  Future<void> setTriggers({required bool power, required bool shake}) async {
+    if (power == powerEnabled && shake == shakeEnabled) return;
+    powerEnabled = power;
+    shakeEnabled = shake;
+    await _armBackground(enabled);
+  }
+
+  /// Sign out: nothing may start an SOS for an account that is gone.
+  Future<void> disarmAll() async {
+    enabled = false;
+    powerEnabled = false;
+    shakeEnabled = false;
+    await _configure('off');
+    await _armBackground(false);
+  }
+
+  /// "Display over other apps", which lets a shortcut open SafeHer at once.
+  Future<bool> canDrawOverlays() async {
+    if (!supported) return true;
+    try {
+      return await _channel.invokeMethod<bool>('canDrawOverlays') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> openOverlaySettings() async {
     if (!supported) return;
     try {
-      if (on) {
+      await _channel.invokeMethod('openOverlaySettings');
+    } catch (_) {}
+  }
+
+  Future<bool> isIgnoringBattery() async {
+    if (!supported) return true;
+    try {
+      return await _channel.invokeMethod<bool>('isIgnoringBattery') ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestIgnoreBattery() async {
+    if (!supported) return;
+    try {
+      await _channel.invokeMethod('requestIgnoreBattery');
+    } catch (_) {}
+  }
+
+  Future<void> _armBackground(bool volumeOn) async {
+    if (!supported) return;
+    final any = volumeOn || powerEnabled || shakeEnabled;
+    try {
+      if (any) {
         await _channel.invokeMethod('startBackgroundArm', {
-          'key': selectedKey,
+          'key': volumeOn ? selectedKey : null,
           'presses': backgroundPresses,
           'windowMs': backgroundWindowMs,
+          'power': powerEnabled,
+          'shake': shakeEnabled,
         });
       } else {
         await _channel.invokeMethod('stopBackgroundArm');
@@ -131,9 +191,10 @@ class SosShortcut extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     if (supported) {
+      // The background service is deliberately left running: closing the
+      // screen (back button, swipe away) must not switch off the shortcuts.
       _channel.setMethodCallHandler(null);
       _configure('off');
-      _armBackground(false);
     }
     super.dispose();
   }

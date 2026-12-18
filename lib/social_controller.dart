@@ -288,6 +288,7 @@ class SocialController extends ChangeNotifier {
     countdown = m['countdown'] ?? 5;
     silentSos = m['silentSos'] == true;
     shakeSos = m['shakeSos'] == true;
+    powerSos = m['powerSos'] == true;
     language = m['language'] == 'ur' ? 'ur' : 'en';
     bloodGroup = m['bloodGroup'] as String?;
     medicalNotes = (m['medicalNotes'] as String?) ?? '';
@@ -423,6 +424,7 @@ class SocialController extends ChangeNotifier {
     countdown = 5;
     silentSos = false;
     shakeSos = false;
+    powerSos = false;
     language = 'en';
     bloodGroup = null;
     medicalNotes = '';
@@ -539,6 +541,7 @@ class SocialController extends ChangeNotifier {
       'countdown': countdown,
       'silentSos': silentSos,
       'shakeSos': shakeSos,
+      'powerSos': powerSos,
       'language': language,
       'bloodGroup': bloodGroup,
       'medicalNotes': medicalNotes,
@@ -647,6 +650,14 @@ class SocialController extends ChangeNotifier {
   bool shakeSos = false;
   void setShakeSos(bool value) {
     shakeSos = value;
+    notifyListeners();
+  }
+
+  /// Pressing the power button 3 times quickly starts an SOS, even with
+  /// SafeHer closed or the phone locked.
+  bool powerSos = false;
+  void setPowerSos(bool value) {
+    powerSos = value;
     notifyListeners();
   }
 
