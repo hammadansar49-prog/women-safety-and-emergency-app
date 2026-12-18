@@ -455,7 +455,13 @@ class CloudSocial {
             .snapshots(),
         (s) {
           final out = <String, Map<String, String>>{};
+          final serverRaised = <String, List<String>>{};
           for (final d in s.docs) {
+            final evId = d.data()['eventId'] as String?;
+            final rcpt = d.data()['recipient'] as String?;
+            if (d.data()['reason'] == 'checkin' && evId != null && rcpt != null) {
+              (serverRaised[evId] ??= []).add(rcpt);
+            }
             final r = d.data()['response'] as String?;
             final ev = d.data()['eventId'] as String?;
             final to = d.data()['recipient'] as String?;
@@ -463,6 +469,7 @@ class CloudSocial {
             (out[ev] ??= {})[to] = r;
           }
           social.applySosResponses(out);
+          serverRaised.forEach(social.adoptCloudSos);
         },
         message: 'Could not sync alerts. Check your connection.',
       ),
@@ -796,6 +803,16 @@ class CloudSocial {
       case 'sosEnd':
         await _recoverSos(me, op.id!);
         await _sosEnd(op);
+      case 'checkIn':
+        final checkInRef = _db.collection('checkIns').doc(me);
+        if (op.id == null) {
+          await checkInRef.delete();
+        } else {
+          await checkInRef.set({
+            'due': Timestamp.fromDate(DateTime.parse(op.id!)),
+            'to': op.text!.split(',').where((r) => r.isNotEmpty).toList(),
+          });
+        }
       case 'tripStart':
         _tripTo = op.text!.split(',').where((r) => r.isNotEmpty).toList();
         _tripUntil = op.id;

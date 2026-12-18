@@ -324,6 +324,7 @@ class _SafeHerShellState extends State<SafeHerShell>
   Timer? _checkInTimer;
   final _tripTracker = LocationTracker();
   final _secureWindow = SecureWindow();
+  String? _openAfterUnlock;
   ({String uid, String account, int revision})? _backupScheduled;
   CloudSocial? _cloud;
 
@@ -693,6 +694,7 @@ class _SafeHerShellState extends State<SafeHerShell>
       }
     }
     emergency.addListener(_syncEmergency);
+    emergency.addListener(_syncDeviceSettings);
     social.addListener(_syncDeviceSettings);
     social.addListener(_openRequestedSos);
     WidgetsBinding.instance.addPostFrameCallback((_) => _syncDeviceSettings());
@@ -794,6 +796,9 @@ class _SafeHerShellState extends State<SafeHerShell>
           social.hasPin &&
           DateTime.now().difference(away) > const Duration(seconds: 45) &&
           mounted) {
+        // Screens pushed above the shell (a chat, a profile) would otherwise
+        // stay readable on top of the lock, so close them first.
+        Navigator.of(context).popUntil((r) => r.isFirst);
         setState(() => _locked = true);
       }
     }
@@ -957,6 +962,11 @@ class _SafeHerShellState extends State<SafeHerShell>
     final id = social.pendingOpenSos;
     if (id == null || !mounted) return;
     social.pendingOpenSos = null;
+    if (_locked) {
+      // Never open a screen above the PIN lock.
+      _openAfterUnlock = id;
+      return;
+    }
     _sounder.stop();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
@@ -975,12 +985,31 @@ class _SafeHerShellState extends State<SafeHerShell>
   /// Applies the shake and screenshot settings to the device, and keeps
   /// the trip location stream in step with an active trip.
   void _syncDeviceSettings() {
+    // An SOS the server raised for this account (missed check-in) shows here
+    // like any other, so "I am safe" can end it from this phone.
+    if (emergency.status == EmergencyStatus.idle && social.signedIn) {
+      for (final event in social.visibleEvents) {
+        if (event.senderId == social.currentUserId &&
+            event.status == LocalSosStatus.active &&
+            activeEventId == null) {
+          sosOwner = event.senderId;
+          activeEventId = event.id;
+          emergency.goLive();
+          _startTracking(event.id);
+          break;
+        }
+      }
+    }
     final until = social.tripUntil;
     if (until != null && !DateTime.now().isBefore(until)) {
       social.endTrip();
       return;
     }
-    if (social.signedIn && social.onTrip) {
+    // During an SOS its own tracker shares the position; two location
+    // streams at once can stop each other on some phones.
+    if (social.signedIn &&
+        social.onTrip &&
+        emergency.status != EmergencyStatus.active) {
       if (!_tripTracker.running) {
         _tripTracker.start(
           (fix) =>
@@ -1334,7 +1363,14 @@ class _SafeHerShellState extends State<SafeHerShell>
           if (_locked)
             PinLockScreen(
               social: social,
-              onUnlocked: () => setState(() => _locked = false),
+              onUnlocked: () {
+                setState(() => _locked = false);
+                // An SOS notification tapped while locked opens now.
+                if (_openAfterUnlock != null) {
+                  social.requestOpenSos(_openAfterUnlock!);
+                  _openAfterUnlock = null;
+                }
+              },
               onDuress: () {
                 if (emergency.status == EmergencyStatus.idle &&
                     social.eligibleRecipients.isNotEmpty) {

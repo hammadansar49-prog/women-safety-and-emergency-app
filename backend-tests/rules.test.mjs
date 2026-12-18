@@ -113,6 +113,15 @@ test('SOS medical info is size-limited', async () => {
   await assertFails(setDoc(doc(db('alice'), 'sosAlerts/e3_bob'), { ...alert, eventId: 'e3', medical: 'x'.repeat(401) }));
 });
 
+test('check-ins: owner writes, nobody reads', async () => {
+  const c = { due: new Date(Date.now() + 60000), to: ['bob'] };
+  await assertSucceeds(setDoc(doc(db('alice'), 'checkIns/alice'), c));
+  await assertFails(setDoc(doc(db('eve'), 'checkIns/alice'), c));
+  await assertFails(getDoc(doc(db('alice'), 'checkIns/alice')));
+  await assertFails(setDoc(doc(db('alice'), 'checkIns/alice'), { ...c, extra: 1 }));
+  await assertSucceeds(deleteDoc(doc(db('alice'), 'checkIns/alice')));
+});
+
 test('push tokens: per-device docs writable by owner only, never readable', async () => {
   const dev = 'pushTokens/alice/devices/0123456789abcdef0123456789abcdef';
   const t = { token: 'tok', platform: 'android', updatedAt: 1 };

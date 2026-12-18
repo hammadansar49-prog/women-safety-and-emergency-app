@@ -674,6 +674,32 @@ class SocialController extends ChangeNotifier {
   DateTime? checkInDue;
   void setCheckIn(Duration? within) {
     checkInDue = within == null ? null : DateTime.now().add(within);
+    // The server keeps a copy, so a missed check-in still alerts buddies
+    // when this phone has closed SafeHer or switched off.
+    _emit(
+      CloudOp(
+        'checkIn',
+        '',
+        id: checkInDue?.toUtc().toIso8601String(),
+        text: eligibleRecipients.map((p) => p.id).join(','),
+      ),
+    );
+    notifyListeners();
+  }
+
+  /// An SOS the server raised for this account (a missed check-in) that this
+  /// device has not seen yet: track it locally so it can be ended here.
+  void adoptCloudSos(String eventId, List<String> recipients) {
+    if (_events.any((e) => e.id == eventId)) return;
+    _events.add(
+      LocalSosEvent(
+        id: eventId,
+        senderId: currentUserId,
+        recipientIds: recipients,
+        status: LocalSosStatus.active,
+        createdAt: DateTime.now(),
+      ),
+    );
     notifyListeners();
   }
 

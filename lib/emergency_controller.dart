@@ -27,6 +27,14 @@ class EmergencyController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Shows an SOS that is already live (raised elsewhere) as active.
+  void goLive() {
+    if (status != EmergencyStatus.idle) return;
+    silent = false;
+    status = EmergencyStatus.active;
+    notifyListeners();
+  }
+
   void tick() {
     if (status != EmergencyStatus.countdown) return;
     remaining--;

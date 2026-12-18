@@ -10,6 +10,10 @@ import android.app.KeyguardManager
 import android.content.Context
 import android.view.WindowManager
 import android.app.NotificationManager
+import android.app.NotificationChannel
+import android.app.Notification
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Bundle
 import android.os.PowerManager
@@ -183,7 +187,36 @@ class MainActivity : FlutterActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        ensureSosAlertChannel()
         showOverLockIfTriggered(intent)
+    }
+
+    /**
+     * The channel incoming SOS pushes use. Without it Android puts them in a
+     * default-importance channel: no heads-up, often no sound.
+     */
+    private fun ensureSosAlertChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val mgr = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        if (mgr.getNotificationChannel("sos_alerts") != null) return
+        val channel = NotificationChannel(
+            "sos_alerts",
+            "SOS from buddies",
+            NotificationManager.IMPORTANCE_HIGH,
+        ).apply {
+            description = "A buddy needs help. Loud, on the lock screen."
+            enableVibration(true)
+            vibrationPattern = longArrayOf(0, 600, 300, 600, 300, 600)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            setSound(
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM),
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build(),
+            )
+        }
+        mgr.createNotificationChannel(channel)
     }
 
     /** An SOS shortcut fired on a locked phone: show SafeHer over the lock. */

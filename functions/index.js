@@ -2,7 +2,7 @@
 const { onDocumentCreated } = require('firebase-functions/v2/firestore');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
 const { initializeApp } = require('firebase-admin/app');
-const { getFirestore } = require('firebase-admin/firestore');
+const { getFirestore, FieldValue } = require('firebase-admin/firestore');
 
 initializeApp();
 
@@ -113,10 +113,13 @@ exports.pushSosAlert = onDocumentCreated(
     if (!alert || alert.status !== 'active' || alert.pushedAt) return;
     // A retried event older than 10 minutes is no longer useful as a wake-up.
     if (Date.now() - Date.parse(event.time) > 10 * 60 * 1000) return;
+    const checkin = alert.reason === 'checkin';
     const delivered = await pushToRecipient(
       alert,
-      `${alert.sender} needs help`,
-      'Tap to see their live location.',
+      checkin ? `${alert.sender} missed a safety check-in` : `${alert.sender} needs help`,
+      checkin
+        ? 'They did not confirm they are safe. Call them or check on them.'
+        : 'Tap to see their live location.',
     );
     if (delivered) {
       // Recorded server side only, so the sender can see it reached FCM.
@@ -124,6 +127,37 @@ exports.pushSosAlert = onDocumentCreated(
     }
   },
 );
+
+// --- Missed check-ins ----------------------------------------------------------
+// A check-in two minutes past due (the app normally raises the SOS itself at
+// due time and deletes the check-in) becomes an SOS to every buddy who still
+// approves it.
+const CHECKIN_GRACE_MS = 2 * 60 * 1000;
+
+async function fireMissedCheckIns(db, now) {
+  const due = await db.collection('checkIns')
+    .where('due', '<=', new Date(now - CHECKIN_GRACE_MS))
+    .get();
+  await Promise.all(due.docs.map(async (doc) => {
+    const sender = doc.id;
+    const to = Array.isArray(doc.get('to')) ? doc.get('to') : [];
+    // Delete first, so an error below can never fire it twice.
+    await doc.ref.delete();
+    const eventId = `checkin${now}`;
+    await Promise.all(to.map(async (recipient) => {
+      const link = await db.doc(`sosLinks/${sender}__${recipient}`).get();
+      if (!link.exists || link.get('status') !== 'approved') return;
+      await db.doc(`sosAlerts/${eventId}_${recipient}`).set({
+        sender,
+        recipient,
+        eventId,
+        status: 'active',
+        reason: 'checkin',
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    }));
+  }));
+}
 
 // --- Reminders ----------------------------------------------------------------
 // A buddy who has not opened an alert after 2 minutes is pushed again, up to
@@ -133,9 +167,15 @@ const MAX_REMINDERS = 3;
 
 exports.remindUnseenSos = onSchedule('every 1 minutes', async () => {
   const db = getFirestore();
-  // Equality on one field: served by the automatic index.
-  const active = await db.collection('sosAlerts').where('status', '==', 'active').get();
   const now = Date.now();
+  await fireMissedCheckIns(db, now);
+  // Only recent alerts can still need a reminder; an SOS left "active" by a
+  // phone that died must not be re-read every minute forever.
+  const since = new Date(now - (MAX_REMINDERS + 1) * REMIND_AFTER_MS);
+  const active = await db.collection('sosAlerts')
+    .where('status', '==', 'active')
+    .where('createdAt', '>=', since)
+    .get();
   await Promise.all(active.docs.map(async (doc) => {
     const alert = doc.data();
     if (alert.response) return;

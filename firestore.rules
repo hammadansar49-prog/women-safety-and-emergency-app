@@ -178,6 +178,18 @@ service cloud.firestore {
       allow delete: if request.auth != null && resource.data.sender == me();
     }
 
+    // Safe-walk check-in: the server raises an SOS if it is missed. Only the
+    // owner writes it; nobody but the server reads it.
+    match /checkIns/{name} {
+      allow create, update: if request.auth != null && name == me()
+        && request.resource.data.keys().hasOnly(['due', 'to'])
+        && request.resource.data.due is timestamp
+        && request.resource.data.to is list
+        && request.resource.data.to.size() <= 10;
+      allow delete: if request.auth != null && name == me();
+      allow get, list: if false;
+    }
+
     // Live trip sharing ("walking home"): one document per (sender, buddy),
     // only to a buddy who approved SOS, readable by those two only.
     match /trips/{trip} {

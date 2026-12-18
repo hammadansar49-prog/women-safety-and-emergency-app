@@ -56,7 +56,7 @@ class CheckInCard extends StatelessWidget {
                       Text(
                         due == null
                             ? tr('SOS starts if you do not check in on time.')
-                            : '${tr('Check in by')} ${TimeOfDay.fromDateTime(due).format(context)} · ${_left(due)}',
+                            : '${tr('Check in by')} ${TimeOfDay.fromDateTime(due.toLocal()).format(context)} · ${_left(due)}',
                         style: theme.textTheme.bodySmall?.copyWith(
                           fontSize: 12,
                         ),
