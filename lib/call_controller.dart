@@ -224,7 +224,24 @@ class CallController extends ChangeNotifier {
     final generation = _generation;
     error = null;
     try {
-      final doc = await _signaling.get(callId);
+      var doc = await _signaling.get(callId);
+      if (doc == null || doc.status != CallStatus.ringing) {
+        // The first stream was used up; the sender offers newer ones.
+        final ringingNow = await _signaling.ringingFor(me).first.timeout(
+          const Duration(seconds: 8),
+        );
+        int attemptOf(String id) =>
+            int.tryParse(id.substring('${callId}_r'.length)) ?? -1;
+        final newer =
+            ringingNow
+                .where(
+                  (d) =>
+                      d.kind == CallKind.sos && d.id.startsWith('${callId}_r'),
+                )
+                .toList()
+              ..sort((a, b) => attemptOf(b.id).compareTo(attemptOf(a.id)));
+        if (newer.isNotEmpty) doc = newer.first;
+      }
       if (_me != me || generation != _generation || active != null) return;
       if (doc == null ||
           doc.kind != CallKind.sos ||
@@ -324,32 +341,62 @@ class CallController extends ChangeNotifier {
       _sosMedia = media;
       for (final buddy in buddies) {
         if (generation != _sosGeneration || _me != me) return;
-        try {
-          final session = await RtcSession.dial(
-            callId: '${eventId}_$buddy',
-            me: me,
-            peer: buddy,
-            kind: CallKind.sos,
-            signaling: _signaling,
-            shared: _sosMedia,
-          );
-          if (generation != _sosGeneration || _me != me) {
-            await session.hangUp();
-            return;
-          }
-          _sosOut[buddy] = session;
-          // A watcher can ask this phone to flip between front and back.
-          _sosOut[buddy]!.controlMessages.listen((m) {
-            if (m == 'switch') _sosOut[buddy]?.switchCamera();
-          });
-        } catch (_) {
-          // One buddy failing must not stop the others.
-        }
+        await _dialSosBuddy(eventId, buddy, me, generation, 0);
       }
     } finally {
       if (generation == _sosGeneration) _startingSos = false;
     }
   }
+
+  /// One live stream to one buddy. When it ends while the SOS is still on
+  /// (the buddy closed the view, or the network dropped), a fresh one is
+  /// offered under a new id so the buddy can open the live view again.
+  Future<void> _dialSosBuddy(
+    String eventId,
+    String buddy,
+    String me,
+    int generation,
+    int attempt,
+  ) async {
+    if (generation != _sosGeneration || _me != me || attempt > 60) return;
+    try {
+      final session = await RtcSession.dial(
+        callId: sosStreamId('${eventId}_$buddy', attempt),
+        me: me,
+        peer: buddy,
+        kind: CallKind.sos,
+        signaling: _signaling,
+        shared: _sosMedia,
+      );
+      if (generation != _sosGeneration || _me != me) {
+        await session.hangUp();
+        return;
+      }
+      _sosOut[buddy] = session;
+      // A watcher can ask this phone to flip between front and back.
+      session.controlMessages.listen((m) {
+        if (m == 'switch') session.switchCamera();
+      });
+      var redialed = false;
+      session.addListener(() {
+        if (session.state != RtcState.ended || redialed) return;
+        redialed = true;
+        if (_sosOut[buddy] == session) _sosOut.remove(buddy);
+        Timer(const Duration(seconds: 2), () {
+          unawaited(_dialSosBuddy(eventId, buddy, me, generation, attempt + 1));
+        });
+      });
+    } catch (_) {
+      // One buddy failing must not stop the others; try again shortly.
+      Timer(const Duration(seconds: 10), () {
+        unawaited(_dialSosBuddy(eventId, buddy, me, generation, attempt + 1));
+      });
+    }
+  }
+
+  /// The id of the [attempt]-th live stream for one alert.
+  static String sosStreamId(String alertId, int attempt) =>
+      attempt == 0 ? alertId : '${alertId}_r$attempt';
 
   Future<void> stopSos() async {
     ++_sosGeneration;

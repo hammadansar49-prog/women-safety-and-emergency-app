@@ -728,20 +728,16 @@ class CloudSocial {
   Future<void> markRead(String friend) async {
     final me = _me;
     if (me == null || !_foreground || _openWith != friend) return;
-    final generation = _sessionGeneration;
+    // The live listener already holds this chat; reading it again from the
+    // server on every open would cost one read per message, every time.
+    final snap = _chatSnapshots[friend];
+    if (snap == null) return;
     try {
-      final snap = await _db
-          .collection('chats')
-          .doc(pairId(me, friend))
-          .collection('messages')
-          .where('to', isEqualTo: me)
-          .get();
-      if (!_isCurrent(me, generation) || !_foreground || _openWith != friend) {
-        return;
-      }
       final loaded = social.loadedMessageIds;
       for (final d in snap.docs) {
-        if (loaded.contains(d.id) && !d.metadata.hasPendingWrites) {
+        if (d.data()['to'] == me &&
+            loaded.contains(d.id) &&
+            !d.metadata.hasPendingWrites) {
           _stamp(d.reference, d.data(), reading: true);
         }
       }
