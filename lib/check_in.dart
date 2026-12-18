@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'l10n.dart';
@@ -9,9 +11,45 @@ import 'ui/design.dart';
 /// Safe-walk check-in: "SOS my buddies unless I confirm I'm safe within N
 /// minutes". The timer itself lives in the app shell so it keeps running on
 /// every tab; this card only sets and clears it.
-class CheckInCard extends StatelessWidget {
+class CheckInCard extends StatefulWidget {
   const CheckInCard({super.key, required this.social});
   final SocialController social;
+
+  @override
+  State<CheckInCard> createState() => _CheckInCardState();
+}
+
+class _CheckInCardState extends State<CheckInCard> {
+  SocialController get social => widget.social;
+  Timer? _tick;
+
+  /// Redraws "N min left" while a check-in runs; the controller only
+  /// notifies on changes, so the text would otherwise freeze.
+  void _syncTick() {
+    final running = social.checkInDue != null;
+    if (running && _tick == null) {
+      _tick = Timer.periodic(const Duration(seconds: 30), (_) {
+        if (mounted) setState(() {});
+      });
+    } else if (!running && _tick != null) {
+      _tick!.cancel();
+      _tick = null;
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    social.addListener(_syncTick);
+    _syncTick();
+  }
+
+  @override
+  void dispose() {
+    social.removeListener(_syncTick);
+    _tick?.cancel();
+    super.dispose();
+  }
 
   static const _options = {15: '15 min', 30: '30 min', 60: '1 hour'};
 
@@ -22,18 +60,8 @@ class CheckInCard extends StatelessWidget {
     return '${d.inMinutes} min left';
   }
 
-  /// Redraws the "N min left" text; the controller only notifies on changes.
-  static final _tick = Stream<void>.periodic(
-    const Duration(seconds: 30),
-  ).asBroadcastStream();
-
   @override
-  Widget build(BuildContext context) => StreamBuilder<void>(
-    stream: _tick,
-    builder: (context, _) => _card(context),
-  );
-
-  Widget _card(BuildContext context) => ListenableBuilder(
+  Widget build(BuildContext context) => ListenableBuilder(
     listenable: social,
     builder: (context, _) {
       final theme = Theme.of(context);
