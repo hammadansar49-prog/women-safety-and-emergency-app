@@ -791,8 +791,10 @@ class CloudSocial {
       case 'sosStart':
         await _sosStart(me, op);
       case 'sosLoc':
+        await _recoverSos(me, op.id!);
         await _sosLocation(op);
       case 'sosEnd':
+        await _recoverSos(me, op.id!);
         await _sosEnd(op);
       case 'tripStart':
         _tripTo = op.text!.split(',').where((r) => r.isNotEmpty).toList();
@@ -872,6 +874,27 @@ class CloudSocial {
             'medical': social.medicalSummary,
         }),
     ]);
+  }
+
+  /// After the app restarts mid-SOS the in-memory recipient list is gone;
+  /// rebuild it from the alerts already sent, so location updates and the
+  /// final "ended" still reach every buddy.
+  Future<void> _recoverSos(String me, String event) async {
+    if (_sosOut.containsKey(event)) return;
+    try {
+      final sent = await _db
+          .collection('sosAlerts')
+          .where('sender', isEqualTo: me)
+          .where('eventId', isEqualTo: event)
+          .get();
+      final to = [
+        for (final d in sent.docs)
+          if (d.data()['recipient'] is String) d.data()['recipient'] as String,
+      ];
+      if (to.isNotEmpty) _sosOut.putIfAbsent(event, () => to);
+    } catch (_) {
+      // Offline: the next update tries again.
+    }
   }
 
   Future<void> _sosLocation(CloudOp op) async {

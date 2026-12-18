@@ -1082,7 +1082,9 @@ class _SafeHerShellState extends State<SafeHerShell>
               Text(
                 emergency.status == EmergencyStatus.countdown
                     ? 'SOS starts in ${emergency.remaining}s'
-                    : 'SOS active · not delivered',
+                    : (social.cloudConnected
+                          ? 'SOS active · sent to your buddies'
+                          : 'SOS active · offline preview, not delivered'),
               ),
               TextButton(
                 onPressed: () => _finishSos(cancelled: true),
@@ -1135,7 +1137,12 @@ class _SafeHerShellState extends State<SafeHerShell>
           );
         }
       });
-      social.finishSos(eventId, cancelled: cancelled);
+      try {
+        social.finishSos(eventId, cancelled: cancelled);
+      } on StateError {
+        // Already ended (another device, or an account change): the local
+        // state below must still be cleared, or the SOS sheet would stick.
+      }
       calls.stopSos();
     }
     if (cancelled) {
