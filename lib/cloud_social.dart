@@ -832,6 +832,11 @@ class CloudSocial {
         final tripParts = op.text!.split(',');
         final tripLat = double.parse(tripParts[0]);
         final tripLng = double.parse(tripParts[1]);
+        // After a restart the start op is gone; the fix carries the trip.
+        if (_tripTo.isEmpty && op.peer.isNotEmpty) {
+          _tripTo = op.peer.split(',').where((r) => r.isNotEmpty).toList();
+          _tripUntil = op.id;
+        }
         final tripNow = DateTime.now();
         final tripPrev = _tripLast;
         if (tripPrev != null && !sosFixIsWorthSending(tripPrev, tripNow, tripLat, tripLng)) return;
@@ -849,7 +854,9 @@ class CloudSocial {
             }, SetOptions(merge: true)),
         ]);
       case 'tripEnd':
-        final tripTargets = _tripTo;
+        final tripTargets = _tripTo.isNotEmpty
+            ? _tripTo
+            : op.peer.split(',').where((r) => r.isNotEmpty).toList();
         _tripTo = const [];
         await Future.wait([
           for (final r in tripTargets) _db.collection('trips').doc('${me}__$r').delete(),

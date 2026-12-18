@@ -294,6 +294,8 @@ class SocialController extends ChangeNotifier {
     medicalNotes = (m['medicalNotes'] as String?) ?? '';
     blockScreenshots = m['blockScreenshots'] != false;
     checkInDue = DateTime.tryParse(m['checkInDue'] as String? ?? '');
+    tripUntil = DateTime.tryParse(m['tripUntil'] as String? ?? '')?.toLocal();
+    tripTo = List<String>.from((m['tripTo'] as List?) ?? const []);
     shortcutKey = m['shortcutKey'] == 'volumeDown' ? 'volumeDown' : 'volumeUp';
     identityPriv = m['idPriv'] as String?;
     identityPub = m['idPub'] as String?;
@@ -430,6 +432,8 @@ class SocialController extends ChangeNotifier {
     medicalNotes = '';
     blockScreenshots = true;
     checkInDue = null;
+    tripUntil = null;
+    tripTo = const [];
     shortcutKey = 'volumeUp';
     _pinSalt = null;
     _pinHash = null;
@@ -547,6 +551,8 @@ class SocialController extends ChangeNotifier {
       'medicalNotes': medicalNotes,
       'blockScreenshots': blockScreenshots,
       'checkInDue': checkInDue?.toUtc().toIso8601String(),
+      'tripUntil': tripUntil?.toUtc().toIso8601String(),
+      'tripTo': tripTo,
       'shortcutKey': shortcutKey,
       'idPriv': identityPriv,
       'idPub': identityPub,
@@ -1483,6 +1489,9 @@ class SocialController extends ChangeNotifier {
 
   /// When this account's shared trip ends on its own (null: no trip).
   DateTime? tripUntil;
+
+  /// Who the current trip is shared with (kept across restarts).
+  List<String> tripTo = const [];
   bool get onTrip => tripUntil != null && DateTime.now().isBefore(tripUntil!);
 
   /// Shares this phone's live position with every approved SOS buddy until
@@ -1491,6 +1500,7 @@ class SocialController extends ChangeNotifier {
     final to = eligibleRecipients.map((p) => p.id).toList();
     if (to.isEmpty) return false;
     tripUntil = DateTime.now().add(within);
+    tripTo = to;
     _emit(
       CloudOp(
         'tripStart',
@@ -1506,14 +1516,21 @@ class SocialController extends ChangeNotifier {
   void updateTripLocation(double lat, double lng, DateTime at) {
     if (tripUntil == null) return;
     _emit(
-      CloudOp('tripLoc', '', text: '$lat,$lng,${at.toUtc().toIso8601String()}'),
+      CloudOp(
+        'tripLoc',
+        tripTo.join(','),
+        id: tripUntil!.toUtc().toIso8601String(),
+        text: '$lat,$lng,${at.toUtc().toIso8601String()}',
+      ),
     );
   }
 
   void endTrip() {
     if (tripUntil == null) return;
     tripUntil = null;
-    _emit(const CloudOp('tripEnd', ''));
+    final to = tripTo;
+    tripTo = const [];
+    _emit(CloudOp('tripEnd', to.join(',')));
     notifyListeners();
   }
 

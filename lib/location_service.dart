@@ -19,7 +19,14 @@ class LocationFix {
 /// keeps going when the screen is locked or the app is in the background.
 class LocationTracker {
   StreamSubscription<Position>? _sub;
+  Timer? _heartbeat;
+  LocationFix? _lastFix;
+  DateTime _lastSent = DateTime.fromMillisecondsSinceEpoch(0);
   bool get running => _sub != null;
+
+  /// A phone that is not moving gets no stream fixes (distance filter), yet
+  /// buddies must still see it is alive, or the server reports lost contact.
+  static const heartbeatEvery = Duration(minutes: 2);
 
   /// Starts tracking. Returns false when location is switched off or the user
   /// declined permission; in that case nothing is tracked and nothing is shared.
@@ -35,14 +42,31 @@ class LocationTracker {
           permission == LocationPermission.deniedForever) {
         return false;
       }
+      void deliver(LocationFix fix) {
+        _lastFix = fix;
+        _lastSent = DateTime.now();
+        onFix(fix);
+      }
+
       // An immediate first fix so the contact is not waiting for movement.
       try {
         final first = await Geolocator.getCurrentPosition();
-        onFix(_fix(first));
+        deliver(_fix(first));
       } catch (_) {}
       _sub = Geolocator.getPositionStream(
         locationSettings: _settings(),
-      ).listen((p) => onFix(_fix(p)), onError: (_) {});
+      ).listen((p) => deliver(_fix(p)), onError: (_) {});
+      _heartbeat = Timer.periodic(const Duration(seconds: 30), (_) async {
+        if (DateTime.now().difference(_lastSent) < heartbeatEvery) return;
+        var fix = _lastFix;
+        try {
+          final p = await Geolocator.getLastKnownPosition();
+          if (p != null) fix = _fix(p);
+        } catch (_) {}
+        if (fix == null || _sub == null) return;
+        // Same place, fresh time: "still here, phone still on".
+        deliver(LocationFix(fix.latitude, fix.longitude, DateTime.now()));
+      });
       return true;
     } catch (_) {
       return false;
@@ -88,6 +112,9 @@ class LocationTracker {
   Future<LocationFix?> stop() async {
     final sub = _sub;
     _sub = null;
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    _lastFix = null;
     await sub?.cancel();
     try {
       final last = await Geolocator.getLastKnownPosition();
